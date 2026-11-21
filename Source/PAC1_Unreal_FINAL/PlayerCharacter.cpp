@@ -1,18 +1,29 @@
 
 #include "PlayerCharacter.h"
 
+#include "CollisionQueryParams.h"
 #include "EnhancedInputComponent.h"
+#include "Engine/HitResult.h"
+#include "Interfaces/Interactuable.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "ProjectileActor.h"
+#include "Components/GunComponent.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
 
 APlayerCharacter::APlayerCharacter()
 {
     PrimaryActorTick.bCanEverTick = true;
+
+    GunComponent = CreateDefaultSubobject<UGunComponent>(TEXT("GunComponent"));
+    GunComponent->SetupAttachment(GetRootComponent());
+
+    FireSceneComponent = CreateDefaultSubobject<USceneComponent>(TEXT("FireSceneComponent"));
+    FireSceneComponent->SetupAttachment(GunComponent);
+    FireSceneComponent->SetRelativeLocation(FVector(100.0, 0.0, 60.0));
 
     bUseControllerRotationYaw = false;
 
@@ -97,6 +108,15 @@ void APlayerCharacter::SetupPlayerInputComponent(
                 this,
                 &APlayerCharacter::Fire);
         }
+
+        if (InteractionAction)
+        {
+            EnhancedInput->BindAction(
+                InteractionAction,
+                ETriggerEvent::Started,
+                this,
+                &APlayerCharacter::Interact);
+        }
     }
 }
 
@@ -137,26 +157,35 @@ void APlayerCharacter::Fire()
         PlayAnimMontage(FireMontage);
     }
 
-    // Creem el projectil
-    if (ProjectileClass && GetWorld())
+    GunComponent->Fire(FireSceneComponent);
+}
+
+
+void APlayerCharacter::Interact()
+{
+    UWorld* World = GetWorld();
+    if (!World)
     {
-        const FRotator SpawnRotation = GetControlRotation();
+        return;
+    }
 
-        const FVector SpawnLocation =
-            GetActorLocation()
-            + SpawnRotation.Vector() * 250.0f
-            + FVector(0.0f, 0.0f, 120.0f);
+    FVector StartLocation;
+    FRotator ViewRotation;
+    GetActorEyesViewPoint(StartLocation, ViewRotation);
+    const FVector EndLocation = StartLocation + ViewRotation.Vector() * 200.0f;
 
-        FActorSpawnParameters SpawnParams;
-        SpawnParams.Owner = this;
-        SpawnParams.SpawnCollisionHandlingOverride =
-            ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    FCollisionQueryParams QueryParams;
+    QueryParams.AddIgnoredActor(this);
 
-        GetWorld()->SpawnActor<AProjectileActor>(
-            ProjectileClass,
-            SpawnLocation,
-            SpawnRotation,
-            SpawnParams
-        );
+    FHitResult HitResult;
+    if (World->LineTraceSingleByChannel(HitResult, StartLocation, EndLocation,
+        ECC_Visibility, QueryParams))
+    {
+        AActor* HitActor = HitResult.GetActor();
+        if (IsValid(HitActor) && HitActor->GetClass()->ImplementsInterface(
+            UInteractuable::StaticClass()))
+        {
+            IInteractuable::Execute_Interact(HitActor, this);
+        }
     }
 }
